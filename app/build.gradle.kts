@@ -14,7 +14,7 @@ val localProperties = Properties().apply {
 
 android {
     namespace = "com.osprey74.michinavi"
-    compileSdk = 35
+    compileSdk = 36
 
     signingConfigs {
         create("release") {
@@ -28,9 +28,9 @@ android {
     defaultConfig {
         applicationId = "com.osprey74.michinavi"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 5
-        versionName = "2.0.3"
+        targetSdk = 36
+        versionCode = 6
+        versionName = "2.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

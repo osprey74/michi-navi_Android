@@ -43,9 +43,7 @@ class StationPhotoStore(private val context: Context, private val baseDir: Strin
         val dir = albumDirectory(stationId)
         dir.mkdirs()
 
-        val original = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
-        } ?: return
+        val original = decodeSampled(uri) ?: return
 
         val resized = resizeBitmap(original)
         photoFile(slot, stationId).outputStream().use { out ->
@@ -60,6 +58,41 @@ class StationPhotoStore(private val context: Context, private val baseDir: Strin
     fun deletePhoto(slot: Int, stationId: String) {
         photoFile(slot, stationId).delete()
         BackupScheduler.schedule(context)
+    }
+
+    // -- Decode helpers --
+
+    /**
+     * MAX_DIMENSION を下回らない範囲まで間引いてデコードする。
+     *
+     * 端末カメラの原寸画像（例: 4000x3000）をそのまま展開すると ARGB_8888 で
+     * 約 48MB を一時確保することになり、低メモリ端末で OOM する。
+     * 寸法だけを読む 1 パス目で inSampleSize を決め、2 パス目で実データを読む。
+     */
+    private fun decodeSampled(uri: Uri): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, options)
+        }
+    }
+
+    /** 長辺が MAX_DIMENSION を下回らない範囲で最大の 2 の冪を返す */
+    private fun calculateInSampleSize(width: Int, height: Int): Int {
+        var longest = max(width, height)
+        var sample = 1
+        while (longest / 2 >= MAX_DIMENSION) {
+            longest /= 2
+            sample *= 2
+        }
+        return sample
     }
 
     // -- Resize helper --

@@ -27,8 +27,13 @@ class BackupWorker(
             ?: return Result.success() // 未サインイン → スキップ
 
         val service = DriveBackupService(applicationContext)
-        return if (service.backup(account).isSuccess) Result.success()
-        else Result.retry()
+        val result = service.backup(account)
+        return when {
+            result.isSuccess -> Result.success()
+            // 空データでの上書き拒否は正常な保護動作。再試行しても状況は変わらない
+            result.exceptionOrNull() is EmptyLocalDataException -> Result.success()
+            else -> Result.retry()
+        }
     }
 }
 

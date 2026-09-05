@@ -19,6 +19,17 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
+ * ローカルにバックアップ対象のデータが1件も無いのに、リモートには既存の
+ * バックアップがある状態を表す。
+ *
+ * 再インストール直後などにこの状態でアップロードすると、正常なバックアップを
+ * 空データで破壊してしまうため、アップロードを中止したことを示す。
+ */
+class EmptyLocalDataException : IllegalStateException(
+    "バックアップ対象のデータがありません。既存のバックアップを保護するため中止しました。",
+)
+
+/**
  * Google Drive REST API を使ったバックアップ / 復元サービス。
  *
  * play-services-auth の GoogleSignIn でサインイン済みの Account を受け取り、
@@ -40,6 +51,8 @@ class DriveBackupService(private val context: Context) {
         private const val UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
         private const val SCOPE = "oauth2:https://www.googleapis.com/auth/drive.file"
         private const val FOLDER_MIME = "application/vnd.google-apps.folder"
+        private const val ALBUMS_DIR = "Albums"
+        private const val CS_ALBUMS_DIR = "CountrySignAlbums"
     }
 
     private val settingsRepo = ServiceLocator.settingsRepository
@@ -47,20 +60,45 @@ class DriveBackupService(private val context: Context) {
 
     // ==================== Public API ====================
 
-    /** Google Drive にバックアップ */
+    /**
+     * Google Drive にバックアップ
+     *
+     * アップロードは既存ファイルの削除を伴うため、ローカルが空のまま実行すると
+     * 正常なバックアップを失う。再インストール直後に自動バックアップが発火する
+     * ケースが実際に起こりうるので、空データでの上書きは [EmptyLocalDataException]
+     * で拒否する。リモートにまだバックアップが無い場合は空でも許可する。
+     */
     suspend fun backup(account: Account): Result<Unit> = runCatching {
         withContext(Dispatchers.IO) {
             val token = getAccessToken(account)
+            val folderId = findOrCreateFolder(token)
+            val existingFileId = findFileId(token, folderId)
+            if (existingFileId != null && isLocalDataEmpty()) throw EmptyLocalDataException()
+
             val zip = createBackupZip()
             try {
-                val folderId = findOrCreateFolder(token)
-                findFileId(token, folderId)?.let { deleteFile(token, it) }
+                existingFileId?.let { deleteFile(token, it) }
                 uploadFile(token, zip, folderId)
             } finally {
                 zip.delete()
             }
         }
     }
+
+    /** お気に入り・踏破・写真がいずれも1件も無いか */
+    private suspend fun isLocalDataEmpty(): Boolean {
+        val data = settingsRepo.getBackupData()
+        val hasIds = data.favoriteStationIds.isNotEmpty() ||
+            data.visitedStationIds.isNotEmpty() ||
+            data.favoriteSignIds.isNotEmpty() ||
+            data.visitedSignIds.isNotEmpty()
+        if (hasIds) return false
+        return !hasFiles(File(context.filesDir, ALBUMS_DIR)) &&
+            !hasFiles(File(context.filesDir, CS_ALBUMS_DIR))
+    }
+
+    private fun hasFiles(dir: File): Boolean =
+        dir.exists() && dir.walkTopDown().any { it.isFile }
 
     /** Google Drive からデータを復元 */
     suspend fun restore(account: Account): Result<Unit> = runCatching {
@@ -110,8 +148,8 @@ class DriveBackupService(private val context: Context) {
             zos.write(jsonBytes)
             zos.closeEntry()
 
-            packDir(zos, File(context.filesDir, "Albums"), "Albums")
-            packDir(zos, File(context.filesDir, "CountrySignAlbums"), "CountrySignAlbums")
+            packDir(zos, File(context.filesDir, ALBUMS_DIR), ALBUMS_DIR)
+            packDir(zos, File(context.filesDir, CS_ALBUMS_DIR), CS_ALBUMS_DIR)
         }
         return tmp
     }

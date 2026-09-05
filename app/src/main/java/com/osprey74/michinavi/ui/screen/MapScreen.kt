@@ -45,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +105,77 @@ private fun tileUrl(tileType: String, apiKey: String, session: String?): String 
 private const val OFM_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
 private fun isVectorTileType(tileType: String): Boolean = tileType == "openfreemap"
+
+/**
+ * カントリーサインのサムネイル（80px角・角丸・白背景）を全件分生成する。
+ *
+ * アセットは 750x1031 程度あり、原寸デコードでは1枚ごとに約3MBの一時Bitmapが出る。
+ * 出力は80px角なので inSampleSize で間引いてから読み込み、一時確保を数十分の一に抑える。
+ * 呼び出し側でバックグラウンドスレッドに載せること。
+ */
+private fun buildCsThumbnailCache(
+    context: android.content.Context,
+    signs: List<com.osprey74.michinavi.model.CountrySign>,
+): Map<String, android.graphics.Bitmap> {
+    val cache = mutableMapOf<String, android.graphics.Bitmap>()
+    val thumbSize = 80 // px (40dp * 2 for density)
+    for (sign in signs) {
+        val name = sign.imageName ?: continue
+        val assetPath = "country_signs/$name.jpg"
+        try {
+            // 1パス目: 寸法だけ読んで間引き率を決める
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.assets.open(assetPath).use {
+                android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+            }
+            // 縮小時の画質を確保するため、サムネイル寸法の2倍を下回らない範囲で間引く
+            val options = android.graphics.BitmapFactory.Options().apply {
+                inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, thumbSize * 2)
+            }
+            val original = context.assets.open(assetPath).use {
+                android.graphics.BitmapFactory.decodeStream(it, null, options)
+            } ?: continue
+            // アスペクト比を保ってサムネイルに収める
+            val scale = minOf(thumbSize.toFloat() / original.width, thumbSize.toFloat() / original.height)
+            val w = (original.width * scale).toInt()
+            val h = (original.height * scale).toInt()
+            val scaled = android.graphics.Bitmap.createScaledBitmap(original, w, h, true)
+            // 角丸クリッピング + 白背景
+            val output = android.graphics.Bitmap.createBitmap(thumbSize, thumbSize, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(output)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            // 白背景
+            canvas.drawRoundRect(0f, 0f, thumbSize.toFloat(), thumbSize.toFloat(), 12f, 12f, paint.apply { color = android.graphics.Color.WHITE })
+            // 角丸クリッピングして画像描画
+            paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
+            val left = (thumbSize - w) / 2f
+            val top = (thumbSize - h) / 2f
+            canvas.drawBitmap(scaled, left, top, paint)
+            paint.xfermode = null
+            // 枠線
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeWidth = 2f
+            paint.color = android.graphics.Color.parseColor("#E0E0E0")
+            canvas.drawRoundRect(1f, 1f, thumbSize - 1f, thumbSize - 1f, 12f, 12f, paint)
+            cache[sign.id] = output
+            if (scaled !== original) scaled.recycle()
+            original.recycle()
+        } catch (_: Exception) {}
+    }
+    return cache
+}
+
+/** 長辺が minLongEdge を下回らない範囲で最大の2の冪を返す */
+private fun sampleSizeFor(width: Int, height: Int, minLongEdge: Int): Int {
+    if (width <= 0 || height <= 0) return 1
+    var longest = maxOf(width, height)
+    var sample = 1
+    while (longest / 2 >= minLongEdge) {
+        longest /= 2
+        sample *= 2
+    }
+    return sample
+}
 
 /**
  * 道の駅データ・全レイヤーを含む完全なスタイルJSONを構築
@@ -264,43 +336,22 @@ fun MapScreen(
     var showStationMarkers by remember { mutableStateOf(true) }
     val allStations = remember { viewModel.allStations }
     val allSigns = remember { viewModel.allSigns }
-    // CSサムネイルBitmapキャッシュ（40dp角丸、起動時に全件プリロード）
-    val csThumbnailCache = remember {
-        val cache = mutableMapOf<String, android.graphics.Bitmap>()
-        val thumbSize = 80 // px (40dp * 2 for density)
-        for (sign in viewModel.allSigns) {
-            val name = sign.imageName ?: continue
-            try {
-                val original = context.assets.open("country_signs/$name.jpg").use {
-                    android.graphics.BitmapFactory.decodeStream(it)
-                } ?: continue
-                // アスペクト比を保ってサムネイルに収める
-                val scale = minOf(thumbSize.toFloat() / original.width, thumbSize.toFloat() / original.height)
-                val w = (original.width * scale).toInt()
-                val h = (original.height * scale).toInt()
-                val scaled = android.graphics.Bitmap.createScaledBitmap(original, w, h, true)
-                // 角丸クリッピング + 白背景
-                val output = android.graphics.Bitmap.createBitmap(thumbSize, thumbSize, android.graphics.Bitmap.Config.ARGB_8888)
-                val canvas = android.graphics.Canvas(output)
-                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                // 白背景
-                canvas.drawRoundRect(0f, 0f, thumbSize.toFloat(), thumbSize.toFloat(), 12f, 12f, paint.apply { color = android.graphics.Color.WHITE })
-                // 角丸クリッピングして画像描画
-                paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
-                val left = (thumbSize - w) / 2f
-                val top = (thumbSize - h) / 2f
-                canvas.drawBitmap(scaled, left, top, paint)
-                paint.xfermode = null
-                // 枠線
-                paint.style = android.graphics.Paint.Style.STROKE
-                paint.strokeWidth = 2f
-                paint.color = android.graphics.Color.parseColor("#E0E0E0")
-                canvas.drawRoundRect(1f, 1f, thumbSize - 1f, thumbSize - 1f, 12f, 12f, paint)
-                cache[sign.id] = output
-                if (original !== scaled) original.recycle()
-            } catch (_: Exception) {}
+    // CSサムネイルBitmapキャッシュ（40dp角丸）
+    // 原寸(750x1031)は1枚あたり約3MBに展開されるため、179枚を同期デコードすると
+    // 起動時にメインスレッドが詰まる。間引きデコード + バックグラウンド構築とし、
+    // 完成するまでは描画側のプレースホルダーにフォールバックさせる。
+    var csThumbnailCache by remember { mutableStateOf<Map<String, android.graphics.Bitmap>>(emptyMap()) }
+    LaunchedEffect(Unit) {
+        csThumbnailCache = kotlinx.coroutines.withContext(Dispatchers.Default) {
+            buildCsThumbnailCache(context, allSigns)
         }
-        cache
+    }
+    // 画面を離れたらサムネイルを解放する（非表示状態でBitmapを保持しない）
+    DisposableEffect(Unit) {
+        onDispose {
+            csThumbnailCache.values.forEach { it.recycle() }
+            csThumbnailCache = emptyMap()
+        }
     }
     // google_maps はセッション取得後に切り替えるため、初期値はフォールバック
     val initialTileType = remember {
@@ -449,9 +500,13 @@ fun MapScreen(
         }
     }
 
-    // お気に入り/到達リスト変更時にマーカーの状態を更新
-    LaunchedEffect(favoriteIds, visitedIds, favoriteSignIds, visitedSignIds, showCountrySignMarkers, mapRef) {
-        val map = mapRef ?: return@LaunchedEffect
+    // マーカー再計算（表示範囲内の道の駅 / CS をスクリーン座標へ変換）
+    //
+    // AndroidView の初期化ラムダは1度しか実行されない。その中で定義したクロージャが
+    // フラグ集合を値キャプチャすると初回コンポジション時点（＝空）で固定されてしまい、
+    // カメラ静止のたびに正しいマーカーを空フラグで上書きしていた。
+    // rememberUpdatedState で常に最新の実装を参照させ、計算ロジックもここに一本化する。
+    val updateMarkersFor = rememberUpdatedState<(MapLibreMap) -> Unit> { map ->
         val bounds = map.projection.visibleRegion.latLngBounds
         val padLat = bounds.latitudeSpan * 0.1
         val padLon = bounds.longitudeSpan * 0.1
@@ -480,6 +535,11 @@ fun MapScreen(
                         imageName = s.imageName)
                 }
         } else emptyList()
+    }
+
+    // お気に入り/到達リスト変更時にマーカーの状態を更新
+    LaunchedEffect(favoriteIds, visitedIds, favoriteSignIds, visitedSignIds, showCountrySignMarkers, mapRef) {
+        mapRef?.let { updateMarkersFor.value(it) }
     }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -527,39 +587,6 @@ fun MapScreen(
                                 )
                             }
 
-                            // 道の駅 + CS スクリーン座標を更新
-                            val updateMarkers = {
-                                val bounds = map.projection.visibleRegion.latLngBounds
-                                val padLat = bounds.latitudeSpan * 0.1
-                                val padLon = bounds.longitudeSpan * 0.1
-                                stationMarkers = allStations
-                                    .filter { s ->
-                                        s.latitude in (bounds.latitudeSouth - padLat)..(bounds.latitudeNorth + padLat) &&
-                                            s.longitude in (bounds.longitudeWest - padLon)..(bounds.longitudeEast + padLon)
-                                    }
-                                    .map { s ->
-                                        val sp = map.projection.toScreenLocation(LatLng(s.latitude, s.longitude))
-                                        StationMarker(sp.x, sp.y, s.name, s.id,
-                                            isFavorite = s.id in favoriteIds,
-                                            isVisited = s.id in visitedIds)
-                                    }
-                                // カントリーサインマーカー
-                                signMarkers = if (showCountrySignMarkers) {
-                                    allSigns
-                                        .filter { s ->
-                                            s.centroidLat in (bounds.latitudeSouth - padLat)..(bounds.latitudeNorth + padLat) &&
-                                                s.centroidLon in (bounds.longitudeWest - padLon)..(bounds.longitudeEast + padLon)
-                                        }
-                                        .map { s ->
-                                            val sp = map.projection.toScreenLocation(LatLng(s.centroidLat, s.centroidLon))
-                                            SignMarker(sp.x, sp.y, s.name, s.id,
-                                                isFavorite = s.id in favoriteSignIds,
-                                                isVisited = s.id in visitedSignIds,
-                                                imageName = s.imageName)
-                                        }
-                                } else emptyList()
-                            }
-
                             // ビューポート変更時に道の駅描画更新
                             val notifyRegionChanged = {
                                 val bounds = map.projection.visibleRegion.latLngBounds
@@ -572,7 +599,7 @@ fun MapScreen(
                                         longitudeDelta = bounds.longitudeSpan,
                                     )
                                 }
-                                updateMarkers()
+                                updateMarkersFor.value(map)
                             }
                             map.addOnCameraIdleListener {
                                 debugZoom = map.cameraPosition.zoom

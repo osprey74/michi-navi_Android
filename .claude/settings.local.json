@@ -73,7 +73,19 @@
       "Bash(cp /mnt/g/dev/michi-navi/MichiNavi/MichiNavi/Resources/hokkaido_boundaries_simplified.geojson /mnt/g/dev/michi-navi_Android/app/src/main/assets/)",
       "Read(//usr/lib/**)",
       "Read(//usr/local/lib/**)",
-      "Bash(git tag:*)"
+      "Bash(git tag:*)",
+      "Bash(export PATH=\"$JAVA_HOME/bin:$PATH\")",
+      "Bash(cmd.exe /c \"set JAVA_HOME=C:\\\\Program Files\\\\Android\\\\Android Studio\\\\jbr&& gradlew.bat assembleDebug\")",
+      "Bash(cmd.exe /c \"\\\\\"C:\\\\Program Files\\\\Android\\\\Android Studio\\\\jbr\\\\bin\\\\keytool.exe\\\\\" -list -v -keystore \\\\\"%USERPROFILE%\\\\.android\\\\debug.keystore\\\\\" -alias androiddebugkey -storepass android\")",
+      "Bash(\"/mnt/c/Program Files/Android/Android Studio/jbr/bin/keytool.exe\" -list -v -keystore \"/mnt/c/Users/ospre/.android/debug.keystore\" -alias androiddebugkey -storepass android)",
+      "Read(//mnt/c/Users/ospre/.android/**)",
+      "Bash(cmd.exe:*)",
+      "Bash(powershell.exe:*)",
+      "Read(//mnt/g/dev/**)",
+      "Bash(command -v java)",
+      "Bash(grep -E \"\\\\.\\(kt|kts\\)$\")",
+      "Bash(grep -r -n -E '\\(Text|contentDescription|setError|label|hint\\)\\\\s*\\\\\\(\\\\s*\"[A-Za-z]{2,}' /mnt/g/dev/kazahana-android/app/src/main/java '--include=*.kt')",
+      "Bash(gh release *)"
     ]
   }
 }

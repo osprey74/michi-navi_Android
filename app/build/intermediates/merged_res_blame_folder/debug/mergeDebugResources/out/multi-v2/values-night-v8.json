@@ -1,10 +1,10 @@
 {
     "logs": [
         {
-            "outputFile": "com.osprey74.michinavi.app-mergeDebugResources-59:/values-night-v8/values-night-v8.xml",
+            "outputFile": "com.osprey74.michinavi.app-mergeDebugResources-68:/values-night-v8/values-night-v8.xml",
             "map": [
                 {
-                    "source": "G:\\dev\\michi-navi_Android\\app\\src\\main\\res\\values-night\\themes.xml",
+                    "source": "/mnt/g/dev/michi-navi_Android/app/src/main/res/values-night/themes.xml",
                     "from": {
                         "startLines": "2",
                         "startColumns": "4",

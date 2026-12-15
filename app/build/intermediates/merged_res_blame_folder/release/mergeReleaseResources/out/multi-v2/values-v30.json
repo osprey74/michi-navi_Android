@@ -1,10 +1,10 @@
 {
     "logs": [
         {
-            "outputFile": "com.osprey74.michinavi.app-mergeReleaseResources-55:/values-v30/values-v30.xml",
+            "outputFile": "com.osprey74.michinavi.app-mergeReleaseResources-64:/values-v30/values-v30.xml",
             "map": [
                 {
-                    "source": "C:\\Users\\ospre\\.gradle\\caches\\8.11.1\\transforms\\652073adcc2b34054081f63364ac480b\\transformed\\material3-release\\res\\values-v30\\values-v30.xml",
+                    "source": "/home/ospre/.gradle/caches/8.11.1/transforms/b95a10d8564cd75e921c8ffdcb9a5547/transformed/material3-release/res/values-v30/values-v30.xml",
                     "from": {
                         "startLines": "2",
                         "startColumns": "4",

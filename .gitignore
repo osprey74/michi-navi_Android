@@ -19,6 +19,6 @@ local.properties
 *.dex
 *.jks
 *.keystore
-Michi-Navi_Androdi_KeyStore.jsk
+*.jsk
 /app/build/app/release
 
